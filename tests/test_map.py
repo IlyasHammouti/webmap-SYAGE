@@ -86,6 +86,82 @@ class MapTest(unittest.TestCase):
         page.click("#save")
         self.assertEqual(self.export(), original)
 
+    def test_move_group(self):
+        page = self.page
+        self.assertEqual(page.inner_text(".brand"), "DYNARISK")
+        original = self.export()
+        page.click("#edit")
+        # Choisir deux points accessibles à la souris et éloignés l’un de l’autre.
+        first, second = page.evaluate("""() => {
+          const hits = [];
+          for (const dot of document.querySelectorAll('.observation')) {
+            const rect = dot.getBoundingClientRect();
+            const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+            if (document.elementFromPoint(x, y) !== dot) continue;
+            if (hits.length && Math.hypot(x - hits[0][0], y - hits[0][1]) < 90) continue;
+            hits.push([x, y]);
+            if (hits.length === 2) return hits;
+          }
+        }""")
+        page.mouse.click(*first)
+        page.mouse.click(*second)
+        self.assertEqual(page.locator(".observation.selected").count(), 2)
+        page.mouse.click(*second)
+        self.assertEqual(page.locator(".observation.selected").count(), 1)
+        page.mouse.click(*second)
+
+        def drag_group():
+            page.mouse.move(*first)
+            page.mouse.down()
+            page.mouse.move(first[0] + 45, first[1] - 25, steps=8)
+            page.mouse.up()
+            self.assertEqual(page.locator(".observation.changed").count(), 2)
+
+        drag_group()
+        page.click("#undo-move")
+        self.assertTrue(page.is_disabled("#save"))
+        self.assertEqual(page.locator(".observation.changed").count(), 0)
+        drag_group()
+        page.click("#deselect")
+        self.assertEqual(page.locator(".observation.selected").count(), 0)
+        page.click("#save")
+        page.reload()
+        updated = self.export()
+        changes = [(a, b) for a, b in zip(original, updated) if a != b]
+        self.assertEqual(len(changes), 2)
+        # Même translation en coordonnées projetées pour les deux observations.
+        offsets = page.evaluate("""pairs => pairs.map(([a, b]) => {
+          const project = f => map.project([...f.geometry.coordinates].reverse());
+          return project(b).subtract(project(a));
+        })""", changes)
+        for axis in ("x", "y"):
+            self.assertAlmostEqual(offsets[0][axis], offsets[1][axis], places=5)
+
+    def test_box_selection_and_keyboard(self):
+        page = self.page
+        page.click("#edit")
+        page.click("#box-mode")
+        page.mouse.move(1100, 605)
+        page.mouse.down()
+        page.mouse.move(470, 135, steps=5)
+        page.mouse.up()
+        selected = page.locator(".observation.selected")
+        self.assertGreater(selected.count(), 30)
+        self.assertTrue(page.is_hidden("#selection-area"))
+        page.uncheck("#points")
+        self.assertGreater(selected.count(), 1)
+        self.assertEqual(selected.count(), page.locator(".invasive.selected").count())
+        page.check("#points")
+        selected.first.focus()
+        page.keyboard.press("ArrowRight")
+        self.assertEqual(page.locator(".observation.changed").count(), selected.count())
+        page.keyboard.press("Escape")
+        self.assertEqual(selected.count(), 0)
+        page.keyboard.press("Control+z")
+        self.assertTrue(page.is_disabled("#save"))
+        page.click("#cancel")
+        self.assertEqual(page.locator(".observation.selected").count(), 0)
+
     def test_filter_and_layers(self):
         page = self.page
         page.wait_for_selector(".leaflet-backup-pane img")

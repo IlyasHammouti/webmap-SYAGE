@@ -106,6 +106,7 @@ document.onfullscreenchange = () => {
 };
 
 // Les positions du relevé restent immuables. Seuls les écarts sont stockés.
+// Garder la clé historique pour les corrections existantes.
 const storageKey = 'syage:ile-panchout:positions:v1';
 function readPositions() {
   try {
@@ -128,6 +129,7 @@ function readPositions() {
 let savedPositions = readPositions();
 let editing = false;
 const moves = [];
+const selection = new Set();
 let filter = null;
 const matches = item => !filter || item.tags.some(tag => filter.has(tag));
 const displayName = item => item.common || item.name;
@@ -198,33 +200,35 @@ const points = inventory.points.map(item => {
   });
   const point = { item, marker };
   marker.bindTooltip(displayName(item), { direction: 'top', offset: [0, -9], className: 'plant-tip' });
-  marker.on('click', () => showPoint(point));
+  function activate() {
+    if (editing) togglePoint(point);
+    else showPoint(point);
+  }
+  marker.on('click', activate);
   marker.on('keypress', e => {
-    if (e.originalEvent.key === 'Enter') showPoint(point);
+    if (e.originalEvent.key === 'Enter') activate();
   });
+  let origins;
   marker.on('dragstart', () => {
     map.closePopup();
     marker.closeTooltip();
-    point.before = marker.getLatLng();
-    trail.setLatLngs([point.before]).addTo(map);
+    origins = startMove(point);
+    trail.setLatLngs([origins.get(marker)]).addTo(map);
   });
   marker.on('drag', () => {
     const current = marker.getLatLng();
-    const length = meters.format(point.before.distanceTo(current));
-    trail.setLatLngs([point.before, current]);
-    distance.setLatLng(current).setContent(displayName(item) + ' · ' + length + ' m').addTo(map);
+    const origin = origins.get(marker);
+    translate(origins, map.project(current).subtract(map.project(origin)), marker);
+    trail.setLatLngs([origin, current]);
+    const label = origins.size > 1 ? quantity(origins.size, 'point') : displayName(item);
+    const length = meters.format(origin.distanceTo(current));
+    distance.setLatLng(current).setContent(label + ' · ' + length + ' m').addTo(map);
   });
   marker.on('dragend', () => {
     distance.remove();
     trail.remove();
-    const end = marker.getLatLng().wrap();
-    if (Math.abs(end.lat) > 85.051129) {
-      marker.setLatLng(point.before);
-      notify('Déplacement hors de la carte.');
-      return;
-    }
-    marker.setLatLng(end);
-    recordMove(point, point.before);
+    finishMove(origins);
+    origins = null;
   });
   return point;
 });
@@ -253,12 +257,18 @@ function refresh() {
     // La couche rouge met en évidence un sous-ensemble de l’inventaire complet.
     const red = item.invasive && $('invasive').checked;
     visible(marker, included && ($('points').checked || red));
-    if (!map.hasLayer(marker)) continue;
+    if (!map.hasLayer(marker)) {
+      selection.delete(point);
+      continue;
+    }
     const node = marker.getElement();
     node.classList.toggle('invasive', red);
     node.setAttribute('aria-label', displayName(item));
     if (editing) marker.dragging.enable();
-    else marker.dragging.disable();
+    else {
+      marker.dragging.disable();
+      node.removeAttribute('aria-pressed');
+    }
   }
   $('point-count').textContent = total;
   $('invasive-count').textContent = invasive;
@@ -358,12 +368,8 @@ function showPoint(point) {
     if (!editing) startEdit();
     map.closePopup();
     fit(L.latLngBounds([at]), Math.max(20, map.getZoom()));
-    for (const p of points) {
-      p.marker.getElement()?.classList.remove('selected');
-      p.marker.setZIndexOffset(p.item.invasive ? 1000 : 0);
-    }
-    marker.setZIndexOffset(10000);
-    marker.getElement().classList.add('selected');
+    selection.add(point);
+    updateEditBar();
     marker.getElement().focus({ preventScroll: true });
   };
   detail.append(move);
@@ -373,7 +379,7 @@ function showPoint(point) {
       if (!editing) startEdit();
       map.closePopup();
       marker.setLatLng(item.position);
-      recordMove(point, at);
+      finishMove(new Map([[marker, at]]));
       fit(L.latLngBounds([item.position]), map.getZoom());
     };
     detail.append(reset);
@@ -381,10 +387,69 @@ function showPoint(point) {
   popup(at, detail);
 }
 
+// Sélection additive par clic, toucher ou rectangle.
+function togglePoint(point) {
+  map.closePopup();
+  point.marker.closeTooltip();
+  if (!selection.delete(point)) selection.add(point);
+  updateEditBar();
+}
+
+const area = $('selection-area');
+const box = $('selection-box');
+let boxStart;
+function setBoxMode(active) {
+  map.closePopup();
+  if (active) collapseMobile();
+  area.hidden = !active;
+  box.hidden = true;
+  boxStart = null;
+  $('box-mode').setAttribute('aria-pressed', active);
+  updateEditBar();
+}
+$('box-mode').onclick = () => setBoxMode(area.hidden);
+$('deselect').onclick = () => {
+  selection.clear();
+  setBoxMode(false);
+};
+
+area.onpointerdown = e => {
+  if (!e.isPrimary || e.button !== 0) return;
+  area.setPointerCapture(e.pointerId);
+  boxStart = map.mouseEventToContainerPoint(e);
+};
+area.onpointermove = e => {
+  if (!boxStart || !area.hasPointerCapture(e.pointerId)) return;
+  const bounds = L.bounds(boxStart, map.mouseEventToContainerPoint(e));
+  const size = bounds.getSize();
+  box.hidden = false;
+  Object.assign(box.style, {
+    left: bounds.min.x + 'px', top: bounds.min.y + 'px',
+    width: size.x + 'px', height: size.y + 'px'
+  });
+};
+area.onpointerup = e => {
+  if (!boxStart || !area.hasPointerCapture(e.pointerId)) return;
+  const bounds = L.bounds(boxStart, map.mouseEventToContainerPoint(e));
+  let hits = 0;
+  for (const point of points) {
+    const marker = point.marker;
+    if (map.hasLayer(marker) && bounds.contains(map.latLngToContainerPoint(marker.getLatLng()))) {
+      selection.add(point);
+      hits++;
+    }
+  }
+  setBoxMode(false);
+  if (!hits) notify('Aucun point dans le rectangle.');
+};
+area.onpointercancel = () => setBoxMode(false);
+
 // Une session d’édition peut contenir plusieurs déplacements, même après filtrage.
 function startEdit() {
   $('toast').hidden = true;
   editing = true;
+  // Deux sélections tactiles rapides sont interprétées comme un double-clic par Leaflet.
+  map.doubleClickZoom.disable();
   collapseMobile();
   if (!points.some(p => map.hasLayer(p.marker))) {
     $('points').checked = true;
@@ -406,29 +471,88 @@ function updateEditBar() {
   for (const point of points) {
     const dirty = changed(point);
     if (dirty) count++;
-    point.marker.getElement()?.classList.toggle('changed', dirty);
+    const node = point.marker.getElement();
+    if (!node) continue;
+    const selected = selection.has(point);
+    node.classList.toggle('changed', dirty);
+    node.classList.toggle('selected', selected);
+    node.setAttribute('aria-pressed', selected);
+    const offset = (selected ? 10000 : 0) + (point.item.invasive ? 1000 : 0);
+    if (point.marker.options.zIndexOffset !== offset) point.marker.setZIndexOffset(offset);
   }
   $('save').disabled = count === 0;
   $('undo-move').disabled = moves.length === 0;
-  $('guide').textContent = count
-    ? quantity(count, 'point') + (count > 1 ? ' déplacés' : ' déplacé')
-    : 'Faites glisser un point pour le déplacer';
+  $('deselect').hidden = !selection.size;
+  const n = selection.size;
+  const selectedLabel = quantity(n, 'point') + (n > 1 ? ' sélectionnés' : ' sélectionné');
+  const movedLabel = quantity(count, 'point') + (count > 1 ? ' déplacés' : ' déplacé');
+  if (!area.hidden) {
+    $('guide').textContent = 'Tracez un rectangle sur la carte';
+    $('hint').textContent = n ? selectedLabel : 'Entourez les points à sélectionner';
+  } else if (n) {
+    $('guide').textContent = selectedLabel;
+    $('hint').textContent = count ? movedLabel + ' · Sauvegarde locale' : 'Faites glisser un point sélectionné';
+  } else {
+    $('guide').textContent = count ? movedLabel : 'Sélectionnez un ou plusieurs points';
+    $('hint').textContent = 'Enregistrement dans ce navigateur uniquement';
+  }
 }
-function recordMove(point, before) {
-  if (before.equals(point.marker.getLatLng())) return;
-  moves.push({ point, before });
+
+// Un geste correspond à une seule entrée dans l’historique, même pour un groupe.
+function startMove(point) {
+  if (selection.size && !selection.has(point)) {
+    selection.clear();
+    updateEditBar();
+  }
+  const origins = new Map();
+  for (const { marker } of selection.size ? selection : [point]) {
+    origins.set(marker, marker.getLatLng());
+  }
+  return origins;
+}
+
+function translate(origins, delta, draggedMarker) {
+  // Leaflet déplace déjà le point saisi. Appliquer le même vecteur aux autres
+  // depuis leurs positions de départ, sans arrondir les coordonnées à des pixels.
+  for (const [marker, origin] of origins) {
+    if (marker !== draggedMarker) marker.setLatLng(map.unproject(map.project(origin).add(delta)));
+  }
+}
+
+function restore(origins) {
+  for (const [marker, origin] of origins) marker.setLatLng(origin);
+}
+
+function finishMove(origins) {
+  for (const [marker, origin] of origins) {
+    const end = marker.getLatLng();
+    if (Math.abs(end.lat) > 85.051129) {
+      restore(origins);
+      notify('Déplacement hors de la carte.');
+      return;
+    }
+    if (Math.abs(end.lng) > 180) marker.setLatLng(end.wrap());
+    if (marker.getLatLng().equals(origin)) {
+      marker.setLatLng(origin);
+      origins.delete(marker);
+    }
+  }
+  if (origins.size) moves.push(origins);
   updateEditBar();
 }
+
 function undo() {
   if (!moves.length) return;
   map.closePopup();
-  const { point, before } = moves.pop();
-  point.marker.setLatLng(before);
+  restore(moves.pop());
   updateEditBar();
 }
 function endEdit() {
   $('toast').hidden = true;
   editing = false;
+  map.doubleClickZoom.enable();
+  selection.clear();
+  setBoxMode(false);
   moves.length = 0;
   document.body.classList.remove('editing');
   $('browse-actions').hidden = false;
@@ -465,22 +589,29 @@ $('save').onclick = save;
 $('undo-move').onclick = undo;
 document.addEventListener('keydown', e => {
   if (!editing || e.target.closest('input, select')) return;
+  if (e.key === 'Escape') {
+    if (!area.hidden) setBoxMode(false);
+    else $('deselect').click();
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault();
     undo();
   }
   const point = points.find(p => p.marker.getElement() === e.target);
+  if (point && e.key === ' ') {
+    e.preventDefault();
+    togglePoint(point);
+    return;
+  }
   const delta = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
   if (!point || !delta) return;
   e.stopPropagation();
   e.preventDefault();
   map.closePopup();
-  const before = point.marker.getLatLng();
-  const next = map.unproject(map.project(before).add(L.point(delta).multiplyBy(e.shiftKey ? 10 : 1))).wrap();
-  if (Math.abs(next.lat) <= 85.051129) {
-    point.marker.setLatLng(next);
-    recordMove(point, before);
-  }
+  const origins = startMove(point);
+  translate(origins, L.point(delta).multiplyBy(e.shiftKey ? 10 : 1));
+  finishMove(origins);
 }, true);
 window.addEventListener('beforeunload', e => {
   if (editing && points.some(changed)) {
@@ -502,7 +633,7 @@ $('backup-export').onclick = $('export').onclick = () => {
   });
   const link = element('a');
   link.href = URL.createObjectURL(file);
-  link.download = 'syage-points.geojson';
+  link.download = 'dynarisk-points.geojson';
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 };

@@ -1,8 +1,18 @@
-# Inventaire floristique de l’île Panchout à Yerres
+# DYNARISK · Inventaire floristique de l’île Panchout à Yerres
 
 [Carte publique](https://ilyashammouti.github.io/webmap-SYAGE/)
 
 La carte fonctionne sur un hébergement statique, sans compilation. Pour la lancer depuis la racine du dépôt, exécuter `python3 -m http.server 8000 --bind 127.0.0.1`, puis ouvrir le port 8000 dans le navigateur.
+
+## Déplacer un groupe
+
+1. Activer **Modifier les points**.
+2. Cliquer ou toucher chaque point à inclure. Une coche signale les points sélectionnés. Toucher à nouveau un point le retire du groupe.
+3. Pour ajouter plusieurs points à la fois, choisir **Rectangle** (icône en pointillés sur mobile) et tracer un cadre sur la carte. Seuls les points des couches et espèces affichées sont sélectionnés. Masquer un point par un filtre le retire de la sélection.
+4. Faire glisser un point coché pour déplacer le groupe. La flèche de retour annule le déplacement entier. La croix désélectionne les points sans annuler leur déplacement. Glisser un point non sélectionné le déplace seul et désélectionne le groupe précédent.
+5. Choisir **Enregistrer** pour conserver les positions dans le navigateur ou **Annuler** pour abandonner la session.
+
+Au clavier, Tab permet de passer d’un point à l’autre, Entrée ou Espace de changer sa sélection et les flèches de déplacer le groupe depuis un point sélectionné. Échap quitte le mode rectangle ou vide la sélection.
 
 ## Corriger une position
 

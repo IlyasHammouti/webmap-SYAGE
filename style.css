@@ -55,13 +55,12 @@ header {
   box-shadow: 0 1px 6px #19392e1a;
 }
 .brand {
-  gap: 10px;
   padding-right: 24px;
   margin-right: 24px;
   border-right: 1px solid #dce5e1;
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 800;
-  letter-spacing: -1.3px;
+  letter-spacing: -.8px;
   color: #0a4b3b;
 }
 h1 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -.5px }
@@ -218,6 +217,23 @@ nav .card > button:last-child { border-radius: 0 0 12px 12px }
 .observation.invasive::before { background: var(--red); width: calc(var(--diameter) + 3px); height: calc(var(--diameter) + 3px) }
 .observation:is(:hover, :focus-visible, .selected, .leaflet-drag-target)::before { transform: scale(1.3); outline: 2px solid #13382f }
 .observation.changed::before { outline: 2px solid #08745b }
+.observation.selected::before {
+  transform: scale(1.18);
+  outline: 2px solid #103830;
+  box-shadow: 0 0 0 3px white, 0 0 0 5px #0e876639;
+}
+.observation.selected::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 3px;
+  border: solid white;
+  border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+  pointer-events: none;
+}
+#selection-area { position: absolute; inset: 0; cursor: crosshair; touch-action: none; user-select: none; overflow: hidden }
+#selection-box { position: absolute; background: #07826524; border: 2px dashed var(--green); pointer-events: none }
 #map .zone-label { background: #ffffffed; border: 1px solid #89bfa8; border-radius: 7px; color: #126449; font-size: 11px; font-weight: 800; padding: 3px 8px; box-shadow: 0 1px 4px #12563a2b }
 #map .zone-label::before { display: none }
 #map .plant-tip { border: none; border-radius: 7px; padding: 6px 10px; font-size: 12px; font-weight: 700 }
@@ -251,17 +267,18 @@ nav .card > button:last-child { border-radius: 0 0 12px 12px }
 #editing small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px }
 #editing button { width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 9px; flex: none }
 #toast { width: max-content; background: #12392e; color: white; box-shadow: var(--shadow); font-size: 13px; border-radius: 12px; z-index: 3; pointer-events: none }
-body.editing #toast { bottom: 115px }
+#editing #box-mode { width: auto; gap: 6px; padding: 0 10px; font-size: 12px }
+#editing #box-mode[aria-pressed=true] { color: white; background: var(--green); border-color: var(--green) }
+body.editing #toast { bottom: 125px }
 body.editing .observation { cursor: grab }
 body.editing .observation:active { cursor: grabbing }
-@media (min-width: 761px) and (max-width: 1120px) {
+@media (min-width: 761px) and (max-width: 1230px) {
   body.editing .basemaps { bottom: 120px }
   body.editing aside { max-height: calc(100% - 144px) }
 }
 @media (max-width: 760px), (max-height: 550px) {
   :root { --header: 66px; --edge: 12px }
-  .brand { padding: 0; margin-right: 9px; border: none; font-size: 0; gap: 0 }
-  .brand img { width: 35px; height: 35px }
+  .brand { padding-right: 12px; margin-right: 12px; font-size: 19px }
   h1 { font-size: 15px }
   .title span { font-size: 11px }
   header { padding: 0 12px }
@@ -303,10 +320,24 @@ body.editing .observation:active { cursor: grabbing }
   body.editing aside { max-height: calc(100% - 112px) }
   body.editing .leaflet-control-scale { display: none }
 }
+@media (max-width: 550px) {
+  header { display: grid; grid-template-columns: 1fr auto; align-content: center }
+  .brand { border: none; padding: 0; margin: 0; font-size: 18px; letter-spacing: -.4px }
+  .actions { grid-column: 2; grid-row: 1 / 3 }
+  .title { grid-column: 1; grid-row: 2 }
+  .title span { display: none }
+  h1, body.editing .title h1::after { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0 }
+  #editing #box-mode { padding: 0; width: 36px }
+  #box-mode span { display: none }
+  #editing [role=status] { flex: 1 }
+  #editing { width: 95% }
+  body.editing:has(#backup-export:not([hidden])) .brand { display: none }
+}
 @media (max-width: 385px) {
   #edit > span, .layers span { display: none }
+  body.editing .actions button { padding: 0 8px }
   .layers label { font-size: 12px }
-  .brand img { width: 30px; height: 30px }
+  #editing { gap: 6px; padding: 8px }
 }
 @media (max-height: 460px) {
   nav { flex-direction: row }
